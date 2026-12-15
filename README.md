@@ -1,6 +1,8 @@
-# Telegram Connect
+# HushPair
 
-An 18+ Telegram bot with text-only anonymous chat and opt-in dating. The two matching flows share safety controls, and a user can participate in only one live chat at a time.
+<img src="assets/logo.png" alt="HushPair logo" width="112">
+
+HushPair is an 18+ Telegram bot with text-only anonymous chat and opt-in dating. It is a software development and educational demonstration of consent-based matching, anonymous message relay, reporting, and moderation. The two matching flows share safety controls, and a user can participate in only one live chat at a time.
 
 - In private chat, use `/start` to accept the age and conduct rules.
 - Use `/find` for anonymous chat, `/next` to try another partner, and `/stop` to leave. Searches expire after 30 minutes.
