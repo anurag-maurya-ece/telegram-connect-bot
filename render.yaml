@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: tg-connect
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: MODERATOR_IDS
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
