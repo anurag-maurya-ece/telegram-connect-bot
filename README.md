@@ -37,5 +37,6 @@ PostgreSQL schema and application role as the Python service.
    rejects an unauthenticated request. Verify a signed `/start` test before
    switching the Telegram webhook. Register the new endpoint with the matching
    secret, without dropping pending updates. After the cutover, suspend the
-   Python service so a restart cannot re-register its webhook. Resume it to
-   roll back.
+   Python service if it is no longer needed. It leaves an existing webhook
+   for another deployment registered. To roll back, remove the Worker webhook
+   without dropping pending updates, then start the Python service.

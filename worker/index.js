@@ -31,6 +31,20 @@ async function telegram(env, method, params) {
   return response.ok && (await response.json()).ok === true;
 }
 
+async function removeImage(env, message) {
+  const chat_id = message.chat.id;
+  let deleted = false;
+  try {
+    deleted = await telegram(env, "deleteMessage", { chat_id, message_id: message.message_id });
+  } catch {
+    // A failed deletion still leaves the image unrelayed.
+  }
+  const text = deleted
+    ? "🛡 Photo hata di. HushPair par sirf text chat allowed hai."
+    : "🛡 Sirf text chat allowed hai. Is photo ko Telegram se manually delete kar do.";
+  await telegram(env, "sendMessage", { chat_id, text });
+}
+
 async function processUpdate(db, env, message, query) {
   const uid = (query?.from ?? message.from).id;
   const text = message.text ?? "";
@@ -200,6 +214,10 @@ export default {
     const query = update.callback_query;
     const message = query?.message ?? update.message;
     if (message?.chat?.type !== "private" || !(query?.from ?? message.from)) return new Response("ok");
+    if (!query && (message.photo || message.document?.mime_type?.startsWith("image/"))) {
+      await removeImage(env, message).catch(() => {});
+      return new Response("ok");
+    }
 
     const db = database(env);
     try {

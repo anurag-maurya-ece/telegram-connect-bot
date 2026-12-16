@@ -389,9 +389,14 @@ async def main() -> None:
         await runner.setup()
         try:
             await web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000"))).start()
-            await bot.set_webhook(f"{url}/telegram", secret_token=secret,
-                                  allowed_updates=dispatcher.resolve_used_update_types(), max_connections=1)
-            log.info("Telegram webhook ready")
+            webhook_url = f"{url}/telegram"
+            current_webhook = await bot.get_webhook_info()
+            if not current_webhook.url or current_webhook.url == webhook_url:
+                await bot.set_webhook(webhook_url, secret_token=secret,
+                                      allowed_updates=dispatcher.resolve_used_update_types(), max_connections=1)
+                log.info("Telegram webhook ready")
+            else:
+                log.info("Telegram webhook is managed by another deployment")
             await asyncio.Event().wait()
         finally:
             await runner.cleanup()
