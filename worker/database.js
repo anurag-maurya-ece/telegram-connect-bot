@@ -58,8 +58,9 @@ export async function find(db, uid, next) {
        AND NOT EXISTS (SELECT 1 FROM tg_connect.sessions s WHERE s.uid=p.uid)
        AND q.joined>now()-interval '30 minutes' ORDER BY q.joined LIMIT 1`, uid, ended);
     if (peer === null) {
-      await db.rows(`INSERT INTO tg_connect.queue VALUES ($1,now()) ON CONFLICT(uid) DO UPDATE
-        SET joined=CASE WHEN queue.joined<now()-interval '30 minutes' THEN now() ELSE queue.joined END`, uid);
+      await db.rows(`INSERT INTO tg_connect.queue(uid,joined) VALUES ($1,now()) ON CONFLICT(uid) DO UPDATE
+        SET joined=now(),ai_enabled=FALSE,ai_turns=0,ai_last_turn=NULL
+        WHERE queue.joined<=now()-interval '30 minutes'`, uid);
     } else {
       await pair(db, uid, peer, "anonymous");
     }

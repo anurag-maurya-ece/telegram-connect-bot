@@ -5,6 +5,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
+  "ai": { "binding": "AI" },
   "observability": { "enabled": false }
   // Add the account-specific Hyperdrive binding named DATABASE in
   // wrangler.local.jsonc. Set BOT_TOKEN, MODERATOR_IDS and WEBHOOK_SECRET

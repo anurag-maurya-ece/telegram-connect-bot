@@ -1,11 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { database, find, leave } from "./database.js";
 import { datingCommand, datingCallback } from "./dating.js";
+import { waitingReply } from "./waiting-ai.js";
 
-const MENU = "👀 HushPair mein kya scene hai?\n\n🎲 Random Chat — kisi naye insaan se one-on-one baat.\n💘 Dating — profile banao aur mutual match ke baad chat invite bhejo.";
-const WELCOME = "👀 HushPair mein welcome.\n\nLate-night bakbak ya unexpected connection? Pick your vibe.\n\n🔞 18+ only. Respect rakho. Harassment, sexual content aur personal details share karna allowed nahi hai.\n\nTumhara Telegram naam aur username partner ko nahi dikhte. Chat text save nahi hota. Telegram IDs matching, blocks aur reports ke liye use hote hain.";
-const RULES = "🛡 Safety & privacy\n\n/report — last partner ko report aur block karo.\n/block — dobara match hone se roko.\n/stop — chat ya search band karo.\n/delete_me — profile hatao. Safety reports aur suspensions moderation ke liye retain hote hain.\n\n18+ only. Personal info, harassment aur sexual content allowed nahi hai.";
-const NAVIGATION = new Set(["menu", "find", "next", "stop", "dating", "browse", "matches", "rules"]);
+const MENU = "👀 What’s your vibe?\n\n🎲 Random Chat — meet someone new, one-on-one.\n💘 Dating — make a profile and invite mutual matches to chat.";
+const WELCOME = "👀 Welcome to HushPair.\n\nHere for a random conversation or an unexpected connection? Pick your vibe.\n\n🔞 18+ only. Keep it respectful. No harassment, sexual content, or personal contact details.\n\nYour partner doesn’t see your Telegram name or username. HushPair doesn’t store chat transcripts. Telegram IDs are used for matching, blocks, and reports.";
+const RULES = "🛡 Safety & privacy\n\n/report — report and block your last partner.\n/block — prevent future matches with that person.\n/stop — end your chat or search.\n/delete_me — remove your profile. Safety reports and suspensions are retained.\n\n18+ only. No harassment, sexual content, or personal contact details.";
+const NAVIGATION = new Set(["menu", "find", "next", "stop", "dating", "browse", "matches", "rules", "ai_info", "ai_on", "ai_off"]);
 const CONTACT = /https?:\/\/|www\.|(?:t\.me|telegram\.me)\/|\b[a-z0-9-]+\.(?:com|net|org|in|me|gg|io)\b|@[\p{L}\p{N}_.]+|(?:\p{Nd}[\s().+-]*){7,}/iu;
 
 export function publicText(value, limit) {
@@ -40,8 +41,8 @@ async function removeImage(env, message) {
     // A failed deletion still leaves the image unrelayed.
   }
   const text = deleted
-    ? "🛡 Photo hata di. HushPair par sirf text chat allowed hai."
-    : "🛡 Sirf text chat allowed hai. Is photo ko Telegram se manually delete kar do.";
+    ? "🛡 Photo removed. HushPair is text-only."
+    : "🛡 HushPair is text-only. Please delete the photo from this chat.";
   await telegram(env, "sendMessage", { chat_id, text });
 }
 
@@ -61,7 +62,7 @@ async function processUpdate(db, env, message, query) {
   const moderatorIds = new Set(env.MODERATOR_IDS.split(",").map((id) => id.trim()));
   const admitted = () => db.value("SELECT NOT suspended FROM tg_connect.people WHERE uid=$1", uid);
   const announce = async (peer) => {
-    const connected = "⚡ Partner mil gaya!\n\nIcebreaker chahiye? Pucho: ‘Aaj ka sabse random thought kya tha?’";
+    const connected = "⚡ You’re now chatting with a real person.\n\nNeed an icebreaker? Ask: ‘What’s the most random thought you had today?’";
     const [a, b] = await Promise.all([reply(connected, chatControls), send(peer, connected, chatControls)]);
     if (a && b) return;
     await db.write(async () => {
@@ -115,12 +116,12 @@ async function processUpdate(db, env, message, query) {
       return reply(WELCOME, buttons(["🔞 I’m 18+ · Let’s go", "agree"]));
     }
     case "menu":
-      return admitted().then((allowed) => allowed ? reply(MENU, home) : reply("Pehle /start se join karo."));
+      return admitted().then((allowed) => allowed ? reply(MENU, home) : reply("Use /start to join first."));
     case "rules":
       return reply(RULES, back);
     case "dating":
-      if (!await admitted()) return reply("Pehle /start se join karo.");
-      return reply("💘 Dating\n\nApna nickname aur ek short intro set karo.\nExample: /profile ChaiFan | Chai, playlists aur bad jokes.\n\nDono ek dusre ko like karein tab match hoga. Chat invite accept hone ke baad hi baat shuru hogi.", {
+      if (!await admitted()) return reply("Use /start to join first.");
+      return reply("💘 Dating\n\nSet a nickname and a short intro.\nExample: /profile ChaiFan | Chai, playlists, and bad jokes.\n\nLike each other to match. Chat begins when your match accepts an invite.", {
         inline_keyboard: [...buttons(["👀 Browse", "nav:browse"], ["💞 Matches", "nav:matches"]).inline_keyboard,
           ...back.inline_keyboard],
       });
@@ -129,14 +130,30 @@ async function processUpdate(db, env, message, query) {
       if (!await admitted()) return reply("Use /start first.");
       const { ended, busy, peer } = await find(db, uid, command === "next");
       if (ended) await send(ended, "Your partner left the chat.");
-      if (busy) return reply("💬 Ek chat already chal rahi hai.", chatControls);
+      if (busy) return reply("💬 You’re already in a chat.", chatControls);
       if (peer) return announce(peer);
-      return reply("🎲 Partner dhoondh rahe hain…\n\nMatch milte hi yahin ping aayega. Search 30 minutes tak chalegi.", buttons(["✋ Cancel search", "nav:stop"]));
+      return reply("🎲 Looking for a real person…\n\nWe’ll ping you when you match. Your search runs for 30 minutes.",
+        env.AI ? buttons(["Chat while I wait", "nav:ai_info"], ["✋ Cancel search", "nav:stop"])
+          : buttons(["✋ Cancel search", "nav:stop"]));
     }
+    case "ai_info":
+      if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
+      return reply("While you wait, you can chat with an AI. Cloudflare processes the text you send in this mode. HushPair doesn’t save a transcript or share these messages with your next partner. We’ll tell you when a real person joins.",
+        buttons(["Start AI chat", "nav:ai_on"], ["Keep waiting", "nav:ai_off"]));
+    case "ai_on": {
+      if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
+      const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE
+        WHERE uid=$1 AND joined>now()-interval '30 minutes' RETURNING uid`, uid);
+      if (!active) return reply("Start a new search with /find when you’re ready.");
+      return reply("Ready. Say what’s on your mind.", buttons(["Stop waiting chat", "nav:ai_off"]));
+    }
+    case "ai_off":
+      await db.rows("UPDATE tg_connect.queue SET ai_enabled=FALSE WHERE uid=$1", uid);
+      return reply("Waiting chat is off. Your search will continue if it’s still active.");
     case "stop": {
       const peer = await db.write(() => leave(db, uid));
       if (peer) await send(peer, "Your partner left the chat.");
-      return reply("✋ Chat aur search band.", home);
+      return reply("✋ Chat and search stopped.", home);
     }
     case "block":
     case "report": {
@@ -189,7 +206,10 @@ async function processUpdate(db, env, message, query) {
 
   if (!await admitted()) return reply("Use /start first.");
   const peer = await db.value("SELECT peer FROM tg_connect.sessions WHERE uid=$1", uid);
-  if (!peer) return reply("Use /find for anonymous chat or /matches for dating.");
+  if (!peer) {
+    if (await waitingReply({ db, ai: env.AI, uid, text, reply, publicText })) return;
+    return reply("Use /find for anonymous chat or /matches for dating.");
+  }
   if (!publicText(text, 1000)) return reply("Send text up to 1,000 characters without links or contact details.");
   if (!await send(peer, text)) {
     await db.write(async () => {

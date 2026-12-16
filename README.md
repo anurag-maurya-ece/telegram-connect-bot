@@ -40,3 +40,13 @@ PostgreSQL schema and application role as the Python service.
    Python service if it is no longer needed. It leaves an existing webhook
    for another deployment registered. To roll back, remove the Worker webhook
    without dropping pending updates, then start the Python service.
+
+### Optional AI while waiting
+
+Apply `worker/waiting-ai.sql` as the HushPair table owner before deploying
+this version. The Worker uses its `AI` binding for Cloudflare Workers AI.
+The bot starts in English and explains the AI option before a user opts in.
+The model receives the current message and replies in the user's language.
+HushPair stores queue consent and usage counters, with no chat transcript.
+Each search allows up to 12 AI turns. A real match clears the queue record
+and announces that the chat has switched to a real person.
