@@ -1,5 +1,5 @@
 import { leave, pair, unblocked } from "./database.js";
-import { needsShares, SHARE_HINT } from "./share-gate.js";
+import { needsShares, SHARE_HINT, SHARE_OPTIONS } from "./share-gate.js";
 
 const active = "EXISTS (SELECT 1 FROM tg_connect.people WHERE uid=$1 AND dating AND NOT suspended)";
 const mutual = `JOIN tg_connect.decisions d ON d.uid=$1 AND d.peer=p.uid
@@ -58,7 +58,7 @@ export async function datingCallback(c, data) {
   const { db, uid, send, answer, edit, announce, buttons } = c;
   if ((action === "invite" || action === "accept") && await needsShares(db, uid)) {
     await answer();
-    return c.reply(SHARE_HINT);
+    return c.reply(SHARE_HINT, SHARE_OPTIONS);
   }
   if (action === "like" || action === "pass") {
     const result = await db.write(async () => {

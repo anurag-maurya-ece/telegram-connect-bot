@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { database, find, leave } from "./database.js";
 import { datingCommand, datingCallback } from "./dating.js";
 import { waitingReply } from "./waiting-ai.js";
-import { needsShares, postInvite, SHARE_HINT } from "./share-gate.js";
+import { needsShares, postInvite, SHARE_BUTTON, SHARE_HINT, SHARE_OPTIONS } from "./share-gate.js";
 
 const MENU = "👀 So, what’s your type of trouble?\n\n🎲 Random Chat — meet someone new, one-on-one.\n💘 Dating — put your best line forward and see who likes you back.";
 const WELCOME = "👀 Well, hello. Welcome to HushPair.\n\nA little banter? A surprise crush? Pick your vibe below. 💌\n\n🔞 Adults only. Keep it consensual. No harassment or sharing personal contact details.\n\nYour Telegram name and username stay private. After 10 minutes in a chat, continuing requires sharing HushPair in two groups. Real-person chats aren’t stored by HushPair.";
@@ -19,7 +19,7 @@ export function buttons(...pairs) {
 }
 
 const home = buttons(["🎲 Random Chat", "nav:find"], ["💘 Dating", "nav:dating"]);
-home.inline_keyboard.push(buttons(["🛡 Safety", "nav:rules"]).inline_keyboard[0]);
+home.inline_keyboard.push([SHARE_BUTTON, { text: "🛡 Safety", callback_data: "nav:rules" }]);
 const chatControls = buttons(["⏭ Next", "nav:next"], ["✋ Stop", "nav:stop"]);
 const back = buttons(["🏠 Main menu", "nav:menu"]);
 
@@ -30,7 +30,21 @@ async function telegram(env, method, params) {
     body: JSON.stringify(params),
     signal: AbortSignal.timeout(8000),
   });
-  return response.ok && (await response.json()).ok === true;
+  if (!response.ok) return null;
+  const data = await response.json();
+  return data.ok ? data.result : null;
+}
+
+export async function channelAccess(env, uid) {
+  if (!env.REQUIRED_CHANNEL_ID) return true;
+  try {
+    const member = await telegram(env, "getChatMember", { chat_id: env.REQUIRED_CHANNEL_ID, user_id: uid });
+    if (!member) return null;
+    return ["member", "administrator", "creator"].includes(member.status)
+      || (member.status === "restricted" && member.is_member === true);
+  } catch {
+    return null;
+  }
 }
 
 async function removeImage(env, message) {
@@ -52,7 +66,7 @@ async function processUpdate(db, env, message, query) {
   const text = message.text ?? "";
   const send = async (chat_id, text, reply_markup) => {
     try {
-      return await telegram(env, "sendMessage", { chat_id, text, reply_markup });
+      return Boolean(await telegram(env, "sendMessage", { chat_id, text, reply_markup }));
     } catch {
       return false;
     }
@@ -60,6 +74,18 @@ async function processUpdate(db, env, message, query) {
   const reply = (text, markup) => send(uid, text, markup);
   const answer = (text) => telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text });
   const edit = (text) => telegram(env, "editMessageText", { chat_id: uid, message_id: message.message_id, text });
+  const exempt = query ? /^(?:nav:(?:stop|rules|ai_off)|delete_account)$/.test(query.data ?? "")
+    : /^\/(?:stop|block|report|reports|suspend|delete_me)(?:@hushpairchatbot)?(?:\s|$)/i.test(text);
+  const joined = exempt ? true : await channelAccess(env, uid);
+  if (joined !== true) {
+    if (query) await answer();
+    return reply(joined === null ? "Couldn’t check channel membership right now. Please try again." : "💌 Join HushPair HQ to unlock the chat. Then tap I joined.", {
+      inline_keyboard: [
+        [{ text: "📣 Join HushPair HQ", url: env.REQUIRED_CHANNEL_URL }],
+        [{ text: "✅ I joined", callback_data: "nav:joined" }, SHARE_BUTTON],
+      ],
+    });
+  }
   const moderatorIds = new Set(env.MODERATOR_IDS.split(",").map((id) => id.trim()));
   const admitted = () => db.value("SELECT NOT suspended FROM tg_connect.people WHERE uid=$1", uid);
   const announce = async (peer) => {
@@ -76,7 +102,7 @@ async function processUpdate(db, env, message, query) {
   const context = { db, uid, send, reply, answer, edit, admitted, announce, buttons, publicText };
 
   const nav = query?.data?.startsWith("nav:") ? query.data.slice(4) : null;
-  if (query && NAVIGATION.has(nav)) await answer();
+  if (query && (NAVIGATION.has(nav) || nav === "joined")) await answer();
   else if (query) {
     if (query.data === "agree") {
       await db.rows("INSERT INTO tg_connect.people(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid);
@@ -105,7 +131,7 @@ async function processUpdate(db, env, message, query) {
   }
 
   const match = /^\/([a-z_]+)(?:@([a-z0-9_]+))?(?:\s+([\s\S]*))?$/i.exec(text);
-  const command = nav ?? match?.[1];
+  const command = nav === "joined" ? "start" : (nav ?? match?.[1]);
   const args = match?.[3]?.trim() ?? "";
   if (match?.[2] && match[2].toLowerCase() !== "hushpairchatbot") return;
 
@@ -115,7 +141,7 @@ async function processUpdate(db, env, message, query) {
       const suspended = await db.value("SELECT suspended FROM tg_connect.people WHERE uid=$1", uid);
       if (suspended === true) return reply("This account is suspended.");
       if (suspended === false) return reply(MENU, home);
-      return reply(WELCOME, buttons(["🔞 I’m 18+ · Let’s go", "agree"]));
+      return reply(WELCOME, { inline_keyboard: [...buttons(["🔞 I’m 18+ · Let’s go", "agree"]).inline_keyboard, [SHARE_BUTTON]] });
     }
     case "menu":
       return admitted().then((allowed) => allowed ? reply(MENU, home) : reply("Use /start to join first."));
@@ -130,7 +156,7 @@ async function processUpdate(db, env, message, query) {
     case "find":
     case "next": {
       if (!await admitted()) return reply("Use /start first.");
-      if (await needsShares(db, uid)) return reply(SHARE_HINT);
+      if (await needsShares(db, uid)) return reply(SHARE_HINT, SHARE_OPTIONS);
       const { ended, busy, peer } = await find(db, uid, command === "next");
       if (ended) await send(ended, "Your partner left the chat.");
       if (busy) return reply("💬 You’re already in a chat.", chatControls);
@@ -146,7 +172,7 @@ async function processUpdate(db, env, message, query) {
         buttons(["Start AI chat", "nav:ai_context_on"], ["Keep waiting", "nav:ai_off"]));
     case "ai_context_on": {
       if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
-      if (await needsShares(db, uid)) return reply(SHARE_HINT);
+      if (await needsShares(db, uid)) return reply(SHARE_HINT, SHARE_OPTIONS);
       const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE,ai_context_allowed=TRUE,
         ai_started_at=COALESCE(ai_started_at,now())
         WHERE uid=$1 AND joined>now()-interval '30 minutes' RETURNING uid`, uid);
@@ -212,7 +238,7 @@ async function processUpdate(db, env, message, query) {
   }
 
   if (!await admitted()) return reply("Use /start first.");
-  if (await needsShares(db, uid)) return reply(SHARE_HINT);
+  if (await needsShares(db, uid)) return reply(SHARE_HINT, SHARE_OPTIONS);
   const peer = await db.value("SELECT peer FROM tg_connect.sessions WHERE uid=$1", uid);
   if (!peer) {
     if (await waitingReply({ db, ai: env.AI, uid, text, reply, publicText })) return;
@@ -249,7 +275,7 @@ export default {
       try {
         await db.connect();
         await postInvite(db, message, async (chat_id, text) => {
-          try { return await telegram(env, "sendMessage", { chat_id, text }); } catch { return false; }
+          try { return Boolean(await telegram(env, "sendMessage", { chat_id, text })); } catch { return false; }
         });
         return new Response("ok");
       } catch (error) {

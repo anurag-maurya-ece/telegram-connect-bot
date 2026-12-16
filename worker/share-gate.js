@@ -1,5 +1,14 @@
 export const SHARE_HINT = "💌 Ten minutes already? To keep chatting, share HushPair in two different groups where invite posts are welcome. Add @HushPairChatBot to each group and send /share@HushPairChatBot there. Then come back here.";
 
+export const SHARE_BUTTON = {
+  text: "💌 Share HushPair",
+  url: "https://t.me/share/url?url=https%3A%2F%2Ft.me%2FHushPairChatBot",
+};
+export const SHARE_OPTIONS = { inline_keyboard: [
+  [SHARE_BUTTON],
+  [{ text: "➕ Add bot to a group to verify", url: "https://t.me/HushPairChatBot?startgroup=share" }],
+] };
+
 export async function needsShares(db, uid) {
   await db.rows(`UPDATE tg_connect.people SET share_due=TRUE WHERE uid=$1 AND NOT share_due AND (
     EXISTS (SELECT FROM tg_connect.sessions WHERE uid=$1 AND started_at<=now()-interval '10 minutes')

@@ -61,3 +61,12 @@ permitted and send `/share@HushPairChatBot` in each. HushPair posts only its
 public invite and counts each group once after a successful send. Private
 chat messages and partner details are excluded from the invite. The unlock is
 one-time per profile. Stop, block, report, and profile deletion remain available.
+
+### Required Telegram channel
+
+To require an announcement-channel subscription, add the bot as an
+administrator of that channel and set `REQUIRED_CHANNEL_ID` and
+`REQUIRED_CHANNEL_URL` in the Worker. Use the numeric Telegram chat ID and a
+working HTTPS join link. Membership is checked with Telegram before chat
+access, including after a user taps **I joined**. Stop, report, block and
+profile deletion remain available to users who leave the channel.
