@@ -57,3 +57,21 @@ test("a real match during inference prevents an AI reply or context write", asyn
   });
   assert.equal(handled, true);
 });
+
+test("clear English switches win over earlier Hinglish without losing the prior facts", async () => {
+  const context = [
+    { role: "user", content: "meri billi ka naam Coco hai" },
+    { role: "assistant", content: "Coco naam toh cute hai!" },
+  ];
+  const text = "Do you remember what I named my cat?";
+  const replies = [];
+  const db = { rows: async () => [{ stamp: "turn", context }], value: async () => true };
+  const ai = { async run(model, { messages, max_tokens }) {
+    assert.notEqual(max_tokens, 12);
+    assert.match(messages[0].content, /Reply only in English/);
+    assert.deepEqual(JSON.parse(messages[1].content), { prior_context: context, latest_message: text });
+    return { response: "Of course. You named your cat Coco!" };
+  } };
+  await waitingReply({ db, ai, uid: 1, text, publicText: () => true, reply: async (answer) => replies.push(answer) });
+  assert.deepEqual(replies, ["Of course. You named your cat Coco!"]);
+});
