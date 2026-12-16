@@ -9,7 +9,7 @@ HushPair is an 18+ Telegram bot with text-only anonymous chat and opt-in dating.
 - Use `/profile nickname | short bio`, `/browse`, and `/matches` for dating. Both users must like each other before either can send a chat invitation. The recipient must accept the invitation. Use `/dating_off` to hide the profile.
 - Use `/block` or `/report` to stop contact with the current or most recent partner. Use `/delete_me` to remove a profile. Moderator accounts listed in `MODERATOR_IDS` can review report IDs with `/reports` and suspend an account with `/suspend <report ID>`.
 
-Age is self-attested. The bot relays message text without forwarding identity metadata, rejects common contact details and links, and stores no chat history. It stores Telegram IDs for matching and safety. Report records, suspensions, and blocks made by other users can survive profile deletion.
+Age is self-attested. The bot relays message text without forwarding identity metadata and rejects common contact details and links. It does not store real-person chat messages. It stores Telegram IDs for matching and safety. Report records, suspensions, and blocks made by other users can survive profile deletion.
 
 ## Run and deploy
 
@@ -43,10 +43,11 @@ PostgreSQL schema and application role as the Python service.
 
 ### Optional AI while waiting
 
-Apply `worker/waiting-ai.sql` as the HushPair table owner before deploying
-this version. The Worker uses its `AI` binding for Cloudflare Workers AI.
+Apply `worker/waiting-ai.sql` and `worker/waiting-context.sql` as the HushPair
+table owner. Enable the cleanup job in `worker/waiting-context-cleanup.sql`
+before deploying. The Worker uses its `AI` binding for Cloudflare Workers AI.
 The bot starts in English and explains the AI option before a user opts in.
-The model receives the current message and replies in the user's language.
-HushPair stores queue consent and usage counters, with no chat transcript.
-Each search allows up to 12 AI turns. A real match clears the queue record
-and announces that the chat has switched to a real person.
+The model receives the current message and up to two recent AI exchanges
+and replies in the user's language. Context expires after five minutes of
+inactivity. A once-per-minute cleanup removes expired text. Stopping or
+matching clears the context immediately. Each search allows up to 12 AI turns.

@@ -4,9 +4,9 @@ import { datingCommand, datingCallback } from "./dating.js";
 import { waitingReply } from "./waiting-ai.js";
 
 const MENU = "👀 What’s your vibe?\n\n🎲 Random Chat — meet someone new, one-on-one.\n💘 Dating — make a profile and invite mutual matches to chat.";
-const WELCOME = "👀 Welcome to HushPair.\n\nHere for a random conversation or an unexpected connection? Pick your vibe.\n\n🔞 18+ only. Keep it respectful. No harassment, sexual content, or personal contact details.\n\nYour partner doesn’t see your Telegram name or username. HushPair doesn’t store chat transcripts. Telegram IDs are used for matching, blocks, and reports.";
+const WELCOME = "👀 Welcome to HushPair.\n\nHere for a random conversation or an unexpected connection? Pick your vibe.\n\n🔞 18+ only. Keep it respectful. No harassment, sexual content, or personal contact details.\n\nYour partner doesn’t see your Telegram name or username. Chats with real partners aren’t stored by HushPair. Telegram IDs are used for matching, blocks, and reports.";
 const RULES = "🛡 Safety & privacy\n\n/report — report and block your last partner.\n/block — prevent future matches with that person.\n/stop — end your chat or search.\n/delete_me — remove your profile. Safety reports and suspensions are retained.\n\n18+ only. No harassment, sexual content, or personal contact details.";
-const NAVIGATION = new Set(["menu", "find", "next", "stop", "dating", "browse", "matches", "rules", "ai_info", "ai_on", "ai_off"]);
+const NAVIGATION = new Set(["menu", "find", "next", "stop", "dating", "browse", "matches", "rules", "ai_info", "ai_on", "ai_context_on", "ai_off"]);
 const CONTACT = /https?:\/\/|www\.|(?:t\.me|telegram\.me)\/|\b[a-z0-9-]+\.(?:com|net|org|in|me|gg|io)\b|@[\p{L}\p{N}_.]+|(?:\p{Nd}[\s().+-]*){7,}/iu;
 
 export function publicText(value, limit) {
@@ -136,19 +136,20 @@ async function processUpdate(db, env, message, query) {
         env.AI ? buttons(["Chat while I wait", "nav:ai_info"], ["✋ Cancel search", "nav:stop"])
           : buttons(["✋ Cancel search", "nav:stop"]));
     }
+    case "ai_on":
     case "ai_info":
       if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
-      return reply("While you wait, you can chat with an AI. Cloudflare processes the text you send in this mode. HushPair doesn’t save a transcript or share these messages with your next partner. We’ll tell you when a real person joins.",
-        buttons(["Start AI chat", "nav:ai_on"], ["Keep waiting", "nav:ai_off"]));
-    case "ai_on": {
+      return reply("While you wait, you can chat with an AI. Cloudflare processes your messages. HushPair briefly keeps the last two exchanges so the AI can follow along. This context expires after 5 minutes of inactivity and is cleared when you stop or match. Your next partner won’t see it.",
+        buttons(["Start AI chat", "nav:ai_context_on"], ["Keep waiting", "nav:ai_off"]));
+    case "ai_context_on": {
       if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
-      const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE
+      const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE,ai_context_allowed=TRUE
         WHERE uid=$1 AND joined>now()-interval '30 minutes' RETURNING uid`, uid);
       if (!active) return reply("Start a new search with /find when you’re ready.");
       return reply("Ready. Say what’s on your mind.", buttons(["Stop waiting chat", "nav:ai_off"]));
     }
     case "ai_off":
-      await db.rows("UPDATE tg_connect.queue SET ai_enabled=FALSE WHERE uid=$1", uid);
+      await db.rows("UPDATE tg_connect.queue SET ai_enabled=FALSE,ai_context_allowed=FALSE,ai_context=NULL,ai_context_expires=NULL WHERE uid=$1", uid);
       return reply("Waiting chat is off. Your search will continue if it’s still active.");
     case "stop": {
       const peer = await db.write(() => leave(db, uid));

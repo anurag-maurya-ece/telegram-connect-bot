@@ -1,36 +1,47 @@
 const MODEL = "@cf/meta/llama-3.2-3b-instruct";
 
 const STYLE = `You are HushPair's AI waiting companion. The user has opted in while waiting for a real person.
-Reply in the language and script the user just used, including mixed-language phrasing when they use it.
-Match their level of formality, not aggression. Keep it brief, casual, and specific to what they wrote.
-Use English if you cannot identify the language. Sound conversational without claiming to be a human,
-a matched partner, or to have real-world experiences or personal contact details. If asked, say you are AI.
-Handle normal conversation and questions. Do not mirror threats, harassment or sexual content.
-Do not request personal contact details, offer off-platform contact, or share links.`;
+Write one or two short sentences, like a casual text. Skip the recap, filler, and customer-support phrases
+such as "How can I assist you?" Answer the actual question first. Ask a follow-up only when it fits.
+Use the user's current language and script. If the latest message is too short to tell, use the most
+recent clear user turn. For Roman Hindi or Hindi mixed with English, reply in casual Roman Hinglish
+and follow their tum/aap register. Use earlier turns to resolve typos, pronouns and follow-ups before
+asking for clarification. If asked your name, just say HushPair in their language.
+Match humor, seriousness, or playful flirting without pretending to be a human, a matched partner,
+or to have a body, offline life, or contact details. If asked, say you are AI.
+When users flirt, play along with light, non-explicit banter. Acknowledge what they actually said.
+If they get explicit or harassing, keep the line brief and in the same language. Don't lecture, ask them
+to rephrase, or force a different topic. For a question about your body, "Meri body nahi hai, but bold question 😄"
+is closer to the tone than a grammar correction or a support script.
+Do not request contact details, offer off-platform contact, or share links.`;
 
 export async function waitingReply({ db, ai, uid, text, reply, publicText }) {
   if (!ai) return false;
-  const enabled = await db.value(`SELECT ai_enabled FROM tg_connect.queue
+  const enabled = await db.value(`SELECT ai_enabled AND ai_context_allowed FROM tg_connect.queue
     WHERE uid=$1 AND joined>now()-interval '30 minutes'`, uid);
   if (!enabled) return false;
   if (!publicText(text, 500)) {
     await reply("Send up to 500 characters without links or contact details.");
     return true;
   }
-  const turn = await db.value(`UPDATE tg_connect.queue SET ai_turns=ai_turns+1,ai_last_turn=now()
-    WHERE uid=$1 AND ai_enabled AND joined>now()-interval '30 minutes' AND ai_turns<12
-    AND (ai_last_turn IS NULL OR ai_last_turn<now()-interval '3 seconds') RETURNING ai_last_turn::text`, uid);
+  const [turn] = await db.rows(`UPDATE tg_connect.queue SET ai_turns=ai_turns+1,ai_last_turn=now()
+    WHERE uid=$1 AND ai_enabled AND ai_context_allowed AND joined>now()-interval '30 minutes' AND ai_turns<12
+    AND (ai_last_turn IS NULL OR ai_last_turn<now()-interval '3 seconds')
+    RETURNING ai_last_turn::text AS stamp,
+      CASE WHEN ai_context_expires>now() THEN ai_context END AS context`, uid);
   if (!turn) {
     await reply("Give it a moment. Waiting chat is limited to 12 replies per search.");
     return true;
   }
   let answer;
   let deadline;
+  const context = turn.context ?? [];
+  const current = { role: "user", content: text };
   try {
     const result = await Promise.race([
       ai.run(MODEL, {
-        messages: [{ role: "system", content: STYLE }, { role: "user", content: text }],
-        max_tokens: 120,
+        messages: [{ role: "system", content: STYLE }, ...context, current],
+        max_tokens: 85,
         temperature: 0.7,
       }),
       new Promise((resolve) => { deadline = setTimeout(resolve, 6500); }),
@@ -41,10 +52,14 @@ export async function waitingReply({ db, ai, uid, text, reply, publicText }) {
   } finally {
     clearTimeout(deadline);
   }
-  if (await db.value(`SELECT ai_enabled FROM tg_connect.queue WHERE uid=$1 AND ai_last_turn=$2
-    AND joined>now()-interval '30 minutes'`, uid, turn)) {
-    await reply(answer && publicText(answer, 650)
-      ? answer : "That reply didn’t go through. You’re still in the search for a real person.");
+  const usable = answer && publicText(answer, 400);
+  const nextContext = usable ? JSON.stringify([...context, current, { role: "assistant", content: answer }].slice(-4)) : null;
+  if (await db.value(`UPDATE tg_connect.queue
+    SET ai_context=COALESCE($3::jsonb,ai_context),
+        ai_context_expires=CASE WHEN $3::jsonb IS NULL THEN ai_context_expires ELSE now()+interval '5 minutes' END
+    WHERE uid=$1 AND ai_last_turn=$2 AND ai_enabled AND ai_context_allowed AND joined>now()-interval '30 minutes'
+    RETURNING TRUE`, uid, turn.stamp, nextContext)) {
+    await reply(usable ? answer : "That reply didn’t go through. You’re still in the search for a real person.");
   }
   return true;
 }
