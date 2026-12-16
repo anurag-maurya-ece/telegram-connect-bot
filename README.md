@@ -18,3 +18,24 @@ Use a separate BotFather token. Create a private PostgreSQL schema named `tg_con
 Copy `.env.example` to `.env`, fill the values, install with `python -m pip install -r requirements.txt`, and run `python app.py`. Local mode uses Telegram polling when no public URL is configured.
 
 On Render, deploy using `render.yaml` and fill the three prompted environment variables. Render provides the public URL and generates a webhook secret. Verify `/health` returns `ok` and send `/start` in Telegram. Run only one instance per bot token. The free web service can sleep when idle, so the first response after inactivity may be delayed.
+
+## Cloudflare Workers deployment
+
+The serverless webhook is in `worker/`. It uses the same `tg_connect`
+PostgreSQL schema and application role as the Python service.
+
+1. Install dependencies with `npm ci` inside `worker/`.
+2. Create a Hyperdrive configuration using the scoped Supabase PostgreSQL
+   connection. Disable query caching so blocks, suspensions and active sessions
+   take effect on the next update.
+3. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and add a Hyperdrive
+   binding named `DATABASE` with the configuration ID.
+4. Configure `BOT_TOKEN`, `MODERATOR_IDS` and a random Telegram-compatible
+   `WEBHOOK_SECRET` as Worker secrets. Keep OAuth and database credentials
+   in the deployment environment.
+5. Deploy and verify `GET /health`, then check that `POST /telegram`
+   rejects an unauthenticated request. Verify a signed `/start` test before
+   switching the Telegram webhook. Register the new endpoint with the matching
+   secret, without dropping pending updates. After the cutover, suspend the
+   Python service so a restart cannot re-register its webhook. Resume it to
+   roll back.

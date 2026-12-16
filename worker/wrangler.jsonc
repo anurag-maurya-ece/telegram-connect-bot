@@ -1,0 +1,12 @@
+{
+  "name": "hushpair",
+  "main": "index.js",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false }
+  // Add the account-specific Hyperdrive binding named DATABASE in
+  // wrangler.local.jsonc. Set BOT_TOKEN, MODERATOR_IDS and WEBHOOK_SECRET
+  // through encrypted Worker secrets.
+}
