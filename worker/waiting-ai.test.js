@@ -21,9 +21,16 @@ test("recent exchanges resolve follow-ups and stay capped at two exchanges", asy
     },
   };
   const ai = {
-    async run(model, { messages }) {
-      assert.deepEqual(messages.slice(1, -1), context);
-      assert.equal(messages.at(-1).content, "cute naam hai waise");
+    async run(model, { messages, max_tokens }) {
+      assert.equal(messages.length, 2);
+      if (max_tokens === 12) {
+        assert.equal(messages[1].content, "cute naam hai waise");
+        return { response: "hi-Latn" };
+      }
+      assert.match(messages[0].content, /Language of latest_message: Roman Hinglish/);
+      assert.deepEqual(JSON.parse(messages.at(-1).content), {
+        prior_context: context, latest_message: "cute naam hai waise",
+      });
       return { response: "Cute tumhari opening line thi 😄" };
     },
   };

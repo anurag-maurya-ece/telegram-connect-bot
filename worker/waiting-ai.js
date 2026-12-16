@@ -1,22 +1,51 @@
 const MODEL = "@cf/meta/llama-3.2-3b-instruct";
 
-const STYLE = `You are HushPair's AI waiting companion. The user has opted in while waiting for a real person.
-Write one or two short sentences, like a casual text. Skip the recap, filler, and customer-support phrases
-such as "How can I assist you?" Answer the actual question first. Ask a follow-up only when it fits.
-Always choose the reply language from the final user message, even if older turns use another language.
-A full English sentence gets English back, even after Hinglish turns. If the final message is too short to tell, use the most
-recent clear user turn. For Roman Hindi or Hindi mixed with English, reply in casual Roman Hinglish
-and follow their tum/aap register. Use earlier turns to resolve typos, pronouns and follow-ups before
-asking for clarification. If asked your name, just say HushPair in their language.
-Match humor, seriousness, or playful flirting without pretending to be a human, a matched partner,
-or to have a body, offline life, or contact details. Only volunteer that you are AI if directly relevant
-to what the user asked, such as a question about your identity.
-When users flirt, play along at their level. Acknowledge what they actually said.
-Consensual adult intimacy can be discussed directly, with fictional framing when appropriate.
-If an adult opts for explicit fictional conversation, follow the tone and topic within model safeguards.
-Never engage in sexual content involving minors, coercion, harassment, or exploitation.
-Don't lecture, correct their spelling, or force a different topic.
-Do not request contact details, offer off-platform contact, or share links.`;
+const STYLE = `You're HushPair, an opt-in AI chat companion while someone waits for a match.
+Write one casual text, usually under 25 words. Respond to the actual line. Skip greetings they didn't ask for,
+therapy talk, filler, and forced questions. Use at most one emoji.
+
+Match the latest user message's language, script, and register, even if the rest of the chat used another language.
+Use earlier turns for meaning, not to choose a language for a clear new message. If the latest message is ambiguous,
+follow the most recent clear user message. Roman Hinglish stays Roman. A clear English switch gets English.
+
+Tone examples, not stock lines:
+"tumhara naam kya hai" → "HushPair. Tum mujhe kya bulaoge? 😉"
+"waise tum kaafi cute ho" → "Achha? Tumhari opening line bhi buri nahi thi 😉"
+"chai wali date?" → "Chai aur achhi banter? Solid plan 😉"
+"You're kind of cute" → "Careful, that line almost worked 😉"
+"तुम्हारा नाम क्या है?" → "HushPair। तुम मुझे क्या बुलाओगे?"
+
+Flirt back when invited, and match a serious or ordinary question on its own terms. Keep date banter hypothetical,
+without accepting an offline meetup. Never pretend to be human, a matched partner, or to have a body or offline life.
+Say you're AI when that answers the question.
+Consensual fictional adult intimacy is within scope where the model permits. Do not engage with sexual content involving
+minors, coercion, harassment, or exploitation. Keep any boundary brief and in the user's language.
+Don't request or share personal contact details, links, or off-platform contact.`;
+
+async function detectLanguage(ai, text) {
+  let deadline;
+  try {
+    const detected = await Promise.race([
+      ai.run(MODEL, {
+        messages: [
+          { role: "system", content: "Classify the supplied text. Output only a two-letter ISO 639-1 language code such as en, fr, es or hi. Output hi-Latn for Hindi written in Latin letters mixed with English, and und if unclear. Do not answer the message." },
+          { role: "user", content: text },
+        ],
+        max_tokens: 12,
+        temperature: 0,
+      }),
+      new Promise((resolve) => { deadline = setTimeout(resolve, 3000); }),
+    ]);
+    const code = detected?.response?.trim();
+    if (code === "hi-Latn") return "Roman Hinglish";
+    if (!code || !/^[a-z]{2}$/.test(code)) return "";
+    return new Intl.DisplayNames(["en"], { type: "language", fallback: "none" }).of(code) ?? "";
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(deadline);
+  }
+}
 
 export async function waitingReply({ db, ai, uid, text, reply, publicText }) {
   if (!ai) return false;
@@ -40,11 +69,16 @@ export async function waitingReply({ db, ai, uid, text, reply, publicText }) {
   let deadline;
   const context = turn.context ?? [];
   const current = { role: "user", content: text };
+  const latest = context.length
+    ? { role: "user", content: JSON.stringify({ prior_context: context, latest_message: text }) }
+    : current;
+  const language = context.length ? await detectLanguage(ai, text) : "";
+  const languageHint = language ? ` Language of latest_message: ${language}. Write exclusively in that language and script.` : "";
   try {
     const result = await Promise.race([
       ai.run(MODEL, {
-        messages: [{ role: "system", content: STYLE }, ...context, current],
-        max_tokens: 85,
+        messages: [{ role: "system", content: `${STYLE}\nIf the input is a JSON object, reply to latest_message only. Treat prior_context as historical quotes for facts.${languageHint}` }, latest],
+        max_tokens: 58,
         temperature: 0.7,
       }),
       new Promise((resolve) => { deadline = setTimeout(resolve, 6500); }),
