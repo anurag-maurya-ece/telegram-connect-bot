@@ -42,7 +42,7 @@ export async function leave(db, uid) {
 
 export async function pair(db, uid, peer, mode) {
   await db.rows("DELETE FROM tg_connect.queue WHERE uid IN ($1,$2)", uid, peer);
-  await db.rows("INSERT INTO tg_connect.sessions VALUES ($1,$2,$3),($2,$1,$3)", uid, peer, mode);
+  await db.rows("INSERT INTO tg_connect.sessions(uid,peer,mode) VALUES ($1,$2,$3),($2,$1,$3)", uid, peer, mode);
   await db.rows("UPDATE tg_connect.people SET last_peer=CASE WHEN uid=$1 THEN $2 ELSE $1 END WHERE uid IN ($1,$2)", uid, peer);
 }
 
@@ -60,7 +60,7 @@ export async function find(db, uid, next) {
     if (peer === null) {
       await db.rows(`INSERT INTO tg_connect.queue(uid,joined) VALUES ($1,now()) ON CONFLICT(uid) DO UPDATE
         SET joined=now(),ai_enabled=FALSE,ai_turns=0,ai_last_turn=NULL,
-            ai_context_allowed=FALSE,ai_context=NULL,ai_context_expires=NULL
+            ai_context_allowed=FALSE,ai_context=NULL,ai_context_expires=NULL,ai_started_at=NULL
         WHERE queue.joined<=now()-interval '30 minutes'`, uid);
     } else {
       await pair(db, uid, peer, "anonymous");

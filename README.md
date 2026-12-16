@@ -51,3 +51,13 @@ The model receives the current message and up to two recent AI exchanges
 and replies in the user's language. Context expires after five minutes of
 inactivity. A once-per-minute cleanup removes expired text. Stopping or
 matching clears the context immediately. Each search allows up to 12 AI turns.
+
+### Group-share unlock
+
+Apply `worker/share-gate.sql` as the HushPair table owner before deploying.
+After ten elapsed minutes in an AI or real-person chat, users need two verified
+group shares to continue. They add the bot to two groups where promotion is
+permitted and send `/share@HushPairChatBot` in each. HushPair posts only its
+public invite and counts each group once after a successful send. Private
+chat messages and partner details are excluded from the invite. The unlock is
+one-time per profile. Stop, block, report, and profile deletion remain available.

@@ -2,10 +2,11 @@ import { timingSafeEqual } from "node:crypto";
 import { database, find, leave } from "./database.js";
 import { datingCommand, datingCallback } from "./dating.js";
 import { waitingReply } from "./waiting-ai.js";
+import { needsShares, postInvite, SHARE_HINT } from "./share-gate.js";
 
-const MENU = "👀 What’s your vibe?\n\n🎲 Random Chat — meet someone new, one-on-one.\n💘 Dating — make a profile and invite mutual matches to chat.";
-const WELCOME = "👀 Welcome to HushPair.\n\nHere for a random conversation or an unexpected connection? Pick your vibe.\n\n🔞 18+ only. Keep it respectful. No harassment, sexual content, or personal contact details.\n\nYour partner doesn’t see your Telegram name or username. Chats with real partners aren’t stored by HushPair. Telegram IDs are used for matching, blocks, and reports.";
-const RULES = "🛡 Safety & privacy\n\n/report — report and block your last partner.\n/block — prevent future matches with that person.\n/stop — end your chat or search.\n/delete_me — remove your profile. Safety reports and suspensions are retained.\n\n18+ only. No harassment, sexual content, or personal contact details.";
+const MENU = "👀 So, what’s your type of trouble?\n\n🎲 Random Chat — meet someone new, one-on-one.\n💘 Dating — put your best line forward and see who likes you back.";
+const WELCOME = "👀 Well, hello. Welcome to HushPair.\n\nA little banter? A surprise crush? Pick your vibe below. 💌\n\n🔞 Adults only. Keep it consensual. No harassment or sharing personal contact details.\n\nYour Telegram name and username stay private. After 10 minutes in a chat, continuing requires sharing HushPair in two groups. Real-person chats aren’t stored by HushPair.";
+const RULES = "🛡 Safety & privacy\n\n/report — report and block your last partner.\n/block — prevent future matches with that person.\n/stop — end your chat or search.\n/delete_me — remove your profile. Safety reports and suspensions are retained.\n\n🔞 Adults only. Consent matters. No harassment, coercion, or sharing personal contact details.";
 const NAVIGATION = new Set(["menu", "find", "next", "stop", "dating", "browse", "matches", "rules", "ai_info", "ai_on", "ai_context_on", "ai_off"]);
 const CONTACT = /https?:\/\/|www\.|(?:t\.me|telegram\.me)\/|\b[a-z0-9-]+\.(?:com|net|org|in|me|gg|io)\b|@[\p{L}\p{N}_.]+|(?:\p{Nd}[\s().+-]*){7,}/iu;
 
@@ -62,7 +63,7 @@ async function processUpdate(db, env, message, query) {
   const moderatorIds = new Set(env.MODERATOR_IDS.split(",").map((id) => id.trim()));
   const admitted = () => db.value("SELECT NOT suspended FROM tg_connect.people WHERE uid=$1", uid);
   const announce = async (peer) => {
-    const connected = "⚡ You’re now chatting with a real person.\n\nNeed an icebreaker? Ask: ‘What’s the most random thought you had today?’";
+    const connected = "💫 Plot twist: a real person’s here.\n\nMake the first move. Try ‘What’s the weirdest compliment you’ve ever received?’";
     const [a, b] = await Promise.all([reply(connected, chatControls), send(peer, connected, chatControls)]);
     if (a && b) return;
     await db.write(async () => {
@@ -91,6 +92,7 @@ async function processUpdate(db, env, message, query) {
         await db.rows("DELETE FROM tg_connect.blocks WHERE uid=$1", uid);
         await db.rows("DELETE FROM tg_connect.decisions WHERE uid=$1 OR peer=$1", uid);
         await db.rows("DELETE FROM tg_connect.invitations WHERE sender=$1 OR recipient=$1", uid);
+        await db.rows("DELETE FROM tg_connect.share_receipts WHERE uid=$1", uid);
         await db.rows("DELETE FROM tg_connect.people WHERE uid=$1 AND NOT suspended", uid);
         await db.rows("UPDATE tg_connect.people SET nickname=NULL,bio=NULL,dating=FALSE,last_peer=NULL WHERE uid=$1", uid);
         return ended;
@@ -128,11 +130,12 @@ async function processUpdate(db, env, message, query) {
     case "find":
     case "next": {
       if (!await admitted()) return reply("Use /start first.");
+      if (await needsShares(db, uid)) return reply(SHARE_HINT);
       const { ended, busy, peer } = await find(db, uid, command === "next");
       if (ended) await send(ended, "Your partner left the chat.");
       if (busy) return reply("💬 You’re already in a chat.", chatControls);
       if (peer) return announce(peer);
-      return reply("🎲 Looking for a real person…\n\nWe’ll ping you when you match. Your search runs for 30 minutes.",
+      return reply("🎲 Looking for someone worth a ‘hey’…\n\nWe’ll ping you when a real person matches. Your search runs for 30 minutes.",
         env.AI ? buttons(["Chat while I wait", "nav:ai_info"], ["✋ Cancel search", "nav:stop"])
           : buttons(["✋ Cancel search", "nav:stop"]));
     }
@@ -143,15 +146,18 @@ async function processUpdate(db, env, message, query) {
         buttons(["Start AI chat", "nav:ai_context_on"], ["Keep waiting", "nav:ai_off"]));
     case "ai_context_on": {
       if (!env.AI || !await admitted()) return reply("Waiting chat is unavailable.");
-      const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE,ai_context_allowed=TRUE
+      if (await needsShares(db, uid)) return reply(SHARE_HINT);
+      const active = await db.value(`UPDATE tg_connect.queue SET ai_enabled=TRUE,ai_context_allowed=TRUE,
+        ai_started_at=COALESCE(ai_started_at,now())
         WHERE uid=$1 AND joined>now()-interval '30 minutes' RETURNING uid`, uid);
       if (!active) return reply("Start a new search with /find when you’re ready.");
-      return reply("Ready. Say what’s on your mind.", buttons(["Stop waiting chat", "nav:ai_off"]));
+      return reply("✨ You’ve got my attention. What’s your opening line?", buttons(["Stop waiting chat", "nav:ai_off"]));
     }
     case "ai_off":
       await db.rows("UPDATE tg_connect.queue SET ai_enabled=FALSE,ai_context_allowed=FALSE,ai_context=NULL,ai_context_expires=NULL WHERE uid=$1", uid);
       return reply("Waiting chat is off. Your search will continue if it’s still active.");
     case "stop": {
+      await needsShares(db, uid);
       const peer = await db.write(() => leave(db, uid));
       if (peer) await send(peer, "Your partner left the chat.");
       return reply("✋ Chat and search stopped.", home);
@@ -206,6 +212,7 @@ async function processUpdate(db, env, message, query) {
   }
 
   if (!await admitted()) return reply("Use /start first.");
+  if (await needsShares(db, uid)) return reply(SHARE_HINT);
   const peer = await db.value("SELECT peer FROM tg_connect.sessions WHERE uid=$1", uid);
   if (!peer) {
     if (await waitingReply({ db, ai: env.AI, uid, text, reply, publicText })) return;
@@ -234,6 +241,24 @@ export default {
     try { update = await request.json(); } catch { return new Response("Invalid JSON", { status: 400 }); }
     const query = update.callback_query;
     const message = query?.message ?? update.message;
+    const groupShare = !query && message?.from && !message.from.is_bot
+      && ["group", "supergroup"].includes(message.chat?.type)
+      && /^\/share@hushpairchatbot\s*$/i.test(message.text ?? "");
+    if (groupShare) {
+      const db = database(env);
+      try {
+        await db.connect();
+        await postInvite(db, message, async (chat_id, text) => {
+          try { return await telegram(env, "sendMessage", { chat_id, text }); } catch { return false; }
+        });
+        return new Response("ok");
+      } catch (error) {
+        console.error("Group share failed", error.code ?? error.name);
+        return new Response("Group share failed", { status: 503 });
+      } finally {
+        try { await db.close(); } catch { /* connection was already closed */ }
+      }
+    }
     if (message?.chat?.type !== "private" || !(query?.from ?? message.from)) return new Response("ok");
     if (!query && (message.photo || message.document?.mime_type?.startsWith("image/"))) {
       await removeImage(env, message).catch(() => {});
